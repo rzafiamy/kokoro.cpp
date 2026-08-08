@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-08-08
+
 ### Added
 - **`--threads` on both binaries**, defaulting to `min(cores, 8)`. ONNX Runtime
   was left at its defaults — an intra-op pool sized to the logical core count,
@@ -17,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **58 s of CPU** — a 5.7x cut in CPU for a slightly *better* latency, which
   matters when other inference servers share the machine. `--threads 0` restores
   the old ONNX Runtime defaults.
+
+## [0.2.0] - 2026-07-07
+
+### Added
 - **espeak-ng G2P backend** (`include/kokoro_espeak.hpp`): when libespeak-ng is
   installed, phonemization uses it instead of the bundled autoregressive ByT5
   model, which costs ~50 ms per generated phoneme. A 1400-char French text
@@ -86,4 +92,6 @@ Hugging Face based weights workflow.
 - `example.cpp` and its build target (superseded by `kokoro-cli`).
 - The now-unused AudioFile and stb dependencies.
 
+[0.3.0]: https://github.com/rzafiamy/kokoro.cpp/releases/tag/v0.3.0
+[0.2.0]: https://github.com/rzafiamy/kokoro.cpp/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rzafiamy/kokoro.cpp/releases/tag/v0.1.0
