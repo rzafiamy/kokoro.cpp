@@ -163,6 +163,16 @@ namespace muna {
         template<typename T>
         void set_device(T* device) noexcept { device_ = static_cast<void*>(device); }
 
+        // --- hand-written patch: intra-op thread count -----------------------
+        // Threads a single ONNX Runtime session may use inside one operator.
+        // 0 keeps ORT's own default (one thread per logical core, ORT_PARALLEL,
+        // busy-wait between ops), which oversubscribes badly on a model this
+        // small — see create_session_options.
+        int intra_op_threads() const noexcept { return intra_op_threads_; }
+
+        void set_intra_op_threads(int threads) noexcept { intra_op_threads_ = threads; }
+        // --- end patch -------------------------------------------------------
+
         std::filesystem::path resource(const std::string& hash) const {
             if (!manifest_.contains(hash))
                 throw std::out_of_range("Resource not found: " + hash);
@@ -178,6 +188,7 @@ namespace muna {
         std::unordered_map<std::string, std::filesystem::path> manifest_;
         FXNAcceleration acceleration_ = FXN_ACCELERATION_CPU;
         void* device_ = nullptr;
+        int intra_op_threads_ = 0;  // hand-written patch; 0 = ORT default
 
         static std::unordered_map<std::string, std::filesystem::path> load_manifest(const std::filesystem::path& resource_dir) {
             std::unordered_map<std::string, std::filesystem::path> manifest;
@@ -1158,7 +1169,23 @@ namespace nn {
             OrtSessionOptions* options = nullptr;
             Ort::ThrowOnError(api.CreateSessionOptions(&options));
             Ort::ThrowOnError(api.SetSessionGraphOptimizationLevel(options, GraphOptimizationLevel::ORT_ENABLE_ALL));
-            Ort::ThrowOnError(api.SetSessionExecutionMode(options, ExecutionMode::ORT_PARALLEL));
+            // --- hand-written patch: intra-op threading --------------------------
+            // Kokoro is an 82M model run one short chunk at a time, so a single
+            // Run() has nowhere near enough work to fill a many-core machine. With
+            // ORT's defaults (ORT_PARALLEL, one thread per logical core, spinning
+            // between ops) the pools spend nearly all their time busy-waiting: on a
+            // 24-core i9-14900K, 86 s of audio cost 14.1 s wall but 325 s of CPU.
+            // Capping the intra-op pool, dropping the (unused — the graph has no
+            // parallel branches worth scheduling) inter-op pool, and disabling
+            // spinning cut that to 12.8 s wall and 58 s of CPU, which leaves the
+            // cores free for whatever else shares the box.
+            if (const int threads = configuration.intra_op_threads(); threads > 0) {
+                Ort::ThrowOnError(api.SetSessionExecutionMode(options, ExecutionMode::ORT_SEQUENTIAL));
+                Ort::ThrowOnError(api.SetIntraOpNumThreads(options, threads));
+                Ort::ThrowOnError(api.AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"));
+            } else
+                Ort::ThrowOnError(api.SetSessionExecutionMode(options, ExecutionMode::ORT_PARALLEL));
+            // --- end patch -------------------------------------------------------
             #if defined(__APPLE__)
             if ((acceleration == FXN_ACCELERATION_AUTO) || (acceleration & (FXN_ACCELERATION_GPU | FXN_ACCELERATION_NPU)))
                 Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_CoreML(

@@ -133,6 +133,7 @@ Binaries are written to `./bin`:
 | `-s, --speed` | `1.0` | Speaking speed multiplier. |
 | `-o, --output` | `output.wav` | Output WAV path. |
 | `--no-espeak` | | Use the bundled (slow) ByT5 phonemizer even when libespeak-ng is installed. |
+| `--threads` | `min(cores, 8)` | Inference threads (see [Threading](#threading)); `0` restores the ONNX Runtime default. |
 | `--list-voices` | | Print available voices and exit. |
 
 ### Phonemization backends
@@ -146,6 +147,36 @@ stress/prosody marks. Unsupported languages (ja/zh) and any espeak failure fall
 back to the ByT5 per clause. Both binaries log which backend is active at
 startup; `--no-espeak` forces the bundled model.
 
+### Threading
+
+Kokoro is an 82M model run one short chunk at a time, so a single inference has
+nowhere near enough work to fill a many-core machine. Left to itself ONNX Runtime
+sizes its thread pools from the logical core count and busy-waits between
+operators, so most of that CPU is spent spinning rather than synthesizing.
+`--threads` caps the intra-op pool, runs the graph sequentially and disables
+spinning. Measured on a 24-core i9-14900K, 1248 characters → 85.9 s of audio:
+
+| `--threads` | wall | CPU time |
+| --- | --- | --- |
+| `0` (ORT default) | 14.6 s | 331 s |
+| `4` | 18.1 s | 55 s |
+| **`8` (default)** | **12.5 s** | **58 s** |
+| `16` | 13.9 s | 97 s |
+
+The default is `min(cores, 8)`. Latency barely moves, but the CPU freed up is
+the point: on a box shared with other inference servers, the old default would
+saturate every core for the duration of a synthesis. Raise it only if you have
+cores to spare and measure a win; lowering it below 8 costs real latency.
+
+Thread count is *not* bit-exact — float reduction order changes with the
+partitioning. Across `--threads 0/8/16` on one sample the outputs differed by at
+most 1 LSB on 121 of 72 000 samples (~90 dB below peak), i.e. inaudible, but do
+not expect byte-identical WAVs when changing this flag.
+
+Note that `kokoro-server` serializes synthesis behind a mutex (the engine is not
+thread-safe), so this flag governs the threads used *within* one request; it does
+not make concurrent requests overlap.
+
 ## kokoro-server
 
 ```sh
@@ -158,6 +189,7 @@ startup; `--no-espeak` forces the bundled model.
 | `--host` | `127.0.0.1` | Interface to bind. |
 | `-p, --port` | `8080` | Port to listen on. |
 | `--no-espeak` | | Use the bundled (slow) ByT5 phonemizer even when libespeak-ng is installed. |
+| `--threads` | `min(cores, 8)` | Inference threads (see [Threading](#threading)); `0` restores the ONNX Runtime default. |
 
 ### Endpoints
 

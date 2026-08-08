@@ -24,6 +24,8 @@ int main(int argc, char* argv[]) {
         ("s,speed", "Speaking speed multiplier.", cxxopts::value<float>())
         ("o,output", "Output WAV path.", cxxopts::value<std::string>()->default_value("output.wav"))
         ("no-espeak", "Use the bundled (slow) ByT5 phonemizer even when libespeak-ng is installed.")
+        ("threads", "Threads for inference (0 = ONNX Runtime default, which oversubscribes).",
+            cxxopts::value<int>()->default_value(std::to_string(kokoro_common::default_threads())))
         ("list-voices", "Print the available voices and exit.")
         ("h,help", "Print help and exit.");
 
@@ -62,7 +64,8 @@ int main(int argc, char* argv[]) {
     }
 
     try {
-        kokoro_common::Engine engine(model, !args.count("no-espeak"));
+        kokoro_common::Engine engine(model, !args.count("no-espeak"),
+                                     args["threads"].as<int>());
         std::cerr << "phonemizer: " << (engine.espeak_g2p() ? "espeak-ng" : "ByT5 (bundled)")
                   << "\n";
         auto samples = engine.synthesize(text, voice, language, speed);

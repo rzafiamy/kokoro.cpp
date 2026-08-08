@@ -40,6 +40,8 @@ int main(int argc, char* argv[]) {
         ("host", "Host/interface to bind.", cxxopts::value<std::string>()->default_value("127.0.0.1"))
         ("p,port", "Port to listen on.", cxxopts::value<int>()->default_value("8080"))
         ("no-espeak", "Use the bundled (slow) ByT5 phonemizer even when libespeak-ng is installed.")
+        ("threads", "Threads for inference (0 = ONNX Runtime default, which oversubscribes).",
+            cxxopts::value<int>()->default_value(std::to_string(kokoro_common::default_threads())))
         ("h,help", "Print help and exit.");
 
     cxxopts::ParseResult args;
@@ -63,7 +65,7 @@ int main(int argc, char* argv[]) {
     std::cerr << "kokoro-server: loading model from '" << model << "'...\n";
     std::optional<kokoro_common::Engine> engine;
     try {
-        engine.emplace(model, !args.count("no-espeak"));
+        engine.emplace(model, !args.count("no-espeak"), args["threads"].as<int>());
     } catch (const std::exception& e) {
         std::cerr << "fatal: failed to load model: " << e.what() << "\n";
         return 1;
