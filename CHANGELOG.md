@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`--threads` on both binaries**, defaulting to `min(cores, 8)`. ONNX Runtime
+  was left at its defaults — an intra-op pool sized to the logical core count,
+  `ORT_PARALLEL`, and spinning between operators — which badly oversubscribes for
+  an 82M model run one chunk at a time: on a 24-core i9-14900K, 86 s of audio cost
+  14.6 s wall but **331 s of CPU**, nearly all of it busy-waiting. Capping the
+  intra-op pool, running sequentially and disabling spinning gives 12.5 s wall and
+  **58 s of CPU** — a 5.7x cut in CPU for a slightly *better* latency, which
+  matters when other inference servers share the machine. `--threads 0` restores
+  the old ONNX Runtime defaults.
 - **espeak-ng G2P backend** (`include/kokoro_espeak.hpp`): when libespeak-ng is
   installed, phonemization uses it instead of the bundled autoregressive ByT5
   model, which costs ~50 ms per generated phoneme. A 1400-char French text

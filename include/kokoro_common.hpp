@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "kokoro.kokoro_tts.hpp"
@@ -32,6 +33,17 @@ inline constexpr int kNumChannels = 1;
 // kChunkGapMs is the silence inserted between chunks so boundaries don't click.
 inline constexpr size_t kMaxChunkChars = 200;
 inline constexpr int kChunkGapMs = 60;
+
+// Threads a synthesis session may use. ONNX Runtime otherwise sizes its pools
+// from the logical core count, which for an 82M model run one chunk at a time
+// means dozens of threads busy-waiting on work that isn't there. Eight was the
+// floor of the latency curve on a 24-core i9-14900K (4 threads: 17.8 s, 8: 12.8 s,
+// 16: 13.9 s, 24: 13.7 s for the same 86 s of audio) and it is also that chip's
+// performance-core count; smaller machines just take what they have.
+inline int default_threads() {
+    const unsigned cores = std::thread::hardware_concurrency();
+    return cores ? static_cast<int>(std::min(cores, 8u)) : 8;
+}
 
 // --- English text normalization ---------------------------------------------
 // The ByT5 G2P phonemizer only speaks plain words: digits, ALL-CAPS tokens and
@@ -689,8 +701,13 @@ public:
     // `use_espeak` swaps the bundled ByT5 phonemizer (~50 ms per phoneme) for
     // espeak-ng when libespeak-ng is installed; languages espeak can't cover
     // (ja/zh) and any espeak failure fall back to the ByT5 per clause.
-    explicit Engine(const std::filesystem::path& resource_dir, bool use_espeak = true)
-        : configuration_(resource_dir), model_(configuration_) {
+    //
+    // `threads` caps the ONNX Runtime intra-op pool (see default_threads());
+    // pass 0 to restore ORT's own defaults.
+    explicit Engine(const std::filesystem::path& resource_dir, bool use_espeak = true,
+                    int threads = default_threads())
+        : configuration_(make_configuration(resource_dir, threads)),
+          model_(configuration_) {
         if (use_espeak && kokoro_espeak::Backend::instance().available()) {
             model_.external_phonemizer = [](const std::string& text,
                                             const std::string& language) {
@@ -742,6 +759,16 @@ public:
     }
 
 private:
+    // The model is built from the configuration in the member init list, so the
+    // thread count has to be set before that happens — hence a factory rather
+    // than an assignment in the constructor body.
+    static muna::Configuration make_configuration(
+        const std::filesystem::path& resource_dir, int threads) {
+        muna::Configuration configuration(resource_dir);
+        configuration.set_intra_op_threads(threads);
+        return configuration;
+    }
+
     // One pipeline pass over `text`: phonemize + synthesize, no chunking.
     std::vector<float> synthesize_one(
         const std::string& text,
